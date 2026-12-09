@@ -1,0 +1,25 @@
+# Hourly check that florindell.com answers. A failed scheduled run emails the
+# repo's admins, which is the alert: the realm lives on one Fly machine whose
+# volume is pinned to one host, and a dead host does not heal by itself.
+# Public repo, so the minutes are free.
+name: Uptime
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: florindell.com answers
+        run: |
+          fail=0
+          for url in https://florindell.com/ https://florindell.com/play/ https://florindell.com/healthz; do
+            code=$(curl -s -o /dev/null -m 30 --retry 2 --retry-delay 10 -w '%{http_code}' "$url")
+            echo "$url $code"
+            [ "$code" = "200" ] || fail=1
+          done
+          exit $fail
