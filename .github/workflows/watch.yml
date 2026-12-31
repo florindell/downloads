@@ -1,0 +1,63 @@
+# Emails the owner when the live server nears its daily limit (EGRESS_GB_DAY)
+# or cannot be reached. It runs on the public florindell/downloads repo
+# (.github/workflows/watch.yml there), where GitHub's machines are free: a run
+# that fails is the email, sent to whoever last changed the schedule. Once a
+# day for each: the cache remembers what has been said.
+name: Florindell's server
+
+on:
+  schedule:
+    # asked for often because GitHub skips most: an hourly schedule here ran
+    # every 4 to 8 hours
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Fail on purpose, to see the email arrive
+        type: boolean
+
+permissions: {}
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: look
+        run: |
+          said=well
+          for try in 1 2 3; do
+            body=$(curl -sf -m 20 https://florindell.com/healthz) && break
+            sleep 60
+          done
+          sent=$(printf '%s' "${body:-}" | sed -nE 's/^\{"sent":([0-9]+)\}$/\1/p')
+          if [ -z "$sent" ]; then
+            said=unreachable
+          elif [ "$sent" -ge 100 ]; then
+            said=resting
+          elif [ "$sent" -ge 80 ]; then
+            said=nearly
+          fi
+          if [ "${{ inputs.test }}" = true ]; then
+            said=test-$GITHUB_RUN_ID
+          fi
+          echo "said=$said" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "$said, ${sent:-?}% of today's limit sent"
+      - id: told
+        if: steps.look.outputs.said != 'well'
+        uses: actions/cache/restore@v4
+        with:
+          path: told
+          key: told-${{ steps.look.outputs.day }}-${{ steps.look.outputs.said }}
+      - if: steps.look.outputs.said != 'well' && steps.told.outputs.cache-hit != 'true'
+        run: touch told
+      - if: steps.look.outputs.said != 'well' && steps.told.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: told
+          key: told-${{ steps.look.outputs.day }}-${{ steps.look.outputs.said }}
+      - if: steps.look.outputs.said != 'well' && steps.told.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Florindell's server: ${{ steps.look.outputs.said }}"
+          exit 1
